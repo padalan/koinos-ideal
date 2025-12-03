@@ -12,20 +12,11 @@ on:
           - dev
           - staging
           - prod
-      run_tests:
-        description: 'Run Tests?'
-        required: true
-        default: 'yes'
-        type: choice
-        options:
-          - yes
-          - no
 
 jobs:
   backend-tests:
     name: Backend Tests
     runs-on: ubuntu-latest
-    if: ${{ github.event.inputs.run_tests == 'yes' }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v3
