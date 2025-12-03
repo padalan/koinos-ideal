@@ -1,0 +1,140 @@
+name: Manual CI - Test & Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+      run_tests:
+        description: 'Run Tests?'
+        required: true
+        default: 'yes'
+        type: choice
+        options:
+          - yes
+          - no
+
+jobs:
+  backend-tests:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.run_tests == 'yes' }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18.x'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install Dependencies
+        run: |
+          cd backend
+          npm ci
+
+      - name: Run Tests
+        run: |
+          cd backend
+          npm test
+        env:
+          CI: true
+
+      - name: Upload Test Results
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: test-results
+          path: backend/junit.xml # Assuming jest-junit or similar if configured, otherwise just logs
+
+  frontend-build:
+    name: Frontend Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18.x'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Dependencies
+        run: |
+          cd frontend
+          npm ci
+
+      - name: Build Check
+        run: |
+          cd frontend
+          npm run build --if-present
+
+      - name: Lint Check
+        run: |
+          cd frontend
+          npm run lint --if-present
+
+  code-quality:
+    name: Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Check for console.log
+        run: |
+          if grep -r "console.log" backend/src frontend/src; then
+            echo "::warning::Console.log statements found. Please remove them for production."
+          else
+            echo "No console.log statements found."
+          fi
+
+      - name: Check for TODOs
+        run: |
+          if grep -r "TODO" backend/src frontend/src; then
+            echo "::warning::TODO comments found. Please address them."
+          else
+            echo "No TODO comments found."
+          fi
+
+      - name: Verify JSDoc Comments
+        run: |
+          # Simple heuristic to check for JSDoc style comments in JS files
+          # This is a basic check and might need a more robust linter in production
+          FILES_WITHOUT_DOCS=$(find backend/src frontend/src -name "*.js" -not -path "*/__tests__/*" -print0 | xargs -0 grep -L "/\*\*")
+          if [ -n "$FILES_WITHOUT_DOCS" ]; then
+             echo "::warning::The following files might be missing JSDoc comments:"
+             echo "$FILES_WITHOUT_DOCS"
+          else
+             echo "JSDoc comments check passed."
+          fi
+
+  final-verification:
+    name: Final Verification
+    needs: [backend-tests, frontend-build, code-quality]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Check Status
+        run: |
+          if [ "${{ needs.backend-tests.result }}" == "failure" ] || \
+             [ "${{ needs.frontend-build.result }}" == "failure" ] || \
+             [ "${{ needs.code-quality.result }}" == "failure" ]; then
+            echo "❌ CI Pipeline Failed"
+            exit 1
+          else
+            echo "✅ CI Pipeline Passed Successfully"
+            echo "Environment: ${{ github.event.inputs.environment }}"
+            echo "Tests Run: ${{ github.event.inputs.run_tests }}"
+          fi
